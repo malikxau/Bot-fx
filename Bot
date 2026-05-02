@@ -1,0 +1,193 @@
+```python
+# ===============================================================
+# ADVANCED TELEGRAM FOREX + BTC SIGNAL BOT
+# User chooses strategy from Telegram buttons
+# Strategies Added:
+# 1. ICT + SMC
+# 2. RSI Mean Reversion
+# 3. EMA Trend Scalping
+# 4. Breakout Strategy
+# 5. MACD Trend Confirm
+# 6. All Strategies Combined
+# ===============================================================
+
+# pip install python-telegram-bot pandas ta MetaTrader5
+
+import MetaTrader5 as mt5
+import pandas as pd
+import ta
+from telegram import Update, ReplyKeyboardMarkup
+from telegram.ext import (
+    ApplicationBuilder,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters
+)
+
+# =========================
+# YOUR TELEGRAM DETAILS
+# =========================
+TOKEN = "8768470168:AAEOushCH4TAAwWLPPZfTBec6lWd9fRXfKk"
+CHAT_ID = "8615801632"
+
+# =========================
+# SYMBOLS
+# =========================
+pairs = [
+    "EURUSD","GBPUSD","USDJPY","AUDUSD",
+    "XAUUSD","BTCUSD"
+]
+
+# =========================
+# CONNECT MT5
+# =========================
+mt5.initialize()
+
+# =========================
+# GET DATA
+# =========================
+def get_data(symbol):
+    rates = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_M15, 0, 300)
+    df = pd.DataFrame(rates)
+    return df
+
+# =========================
+# STRATEGIES
+# =========================
+def rsi_strategy(df):
+    df["rsi"] = ta.momentum.RSIIndicator(df["close"]).rsi()
+    if df["rsi"].iloc[-1] < 30:
+        return "BUY"
+    elif df["rsi"].iloc[-1] > 70:
+        return "SELL"
+
+def ema_strategy(df):
+    df["ema20"] = ta.trend.EMAIndicator(df["close"], 20).ema_indicator()
+    df["ema50"] = ta.trend.EMAIndicator(df["close"], 50).ema_indicator()
+
+    if df["ema20"].iloc[-1] > df["ema50"].iloc[-1]:
+        return "BUY"
+    elif df["ema20"].iloc[-1] < df["ema50"].iloc[-1]:
+        return "SELL"
+
+def macd_strategy(df):
+    macd = ta.trend.MACD(df["close"])
+    if macd.macd().iloc[-1] > macd.macd_signal().iloc[-1]:
+        return "BUY"
+    else:
+        return "SELL"
+
+def breakout_strategy(df):
+    high = df["high"].tail(20).max()
+    low = df["low"].tail(20).min()
+    price = df["close"].iloc[-1]
+
+    if price > high:
+        return "BUY"
+    elif price < low:
+        return "SELL"
+
+def ict_smc(df):
+    high = df["high"].tail(50).max()
+    low = df["low"].tail(50).min()
+    price = df["close"].iloc[-1]
+
+    if price <= low * 1.002:
+        return "BUY"
+    elif price >= high * 0.998:
+        return "SELL"
+
+# =========================
+# SIGNAL FORMAT
+# =========================
+def make_signal(symbol, side, price):
+    if side == "BUY":
+        tp = round(price + price*0.005, 2)
+        sl = round(price - price*0.003, 2)
+    else:
+        tp = round(price - price*0.005, 2)
+        sl = round(price + price*0.003, 2)
+
+    return f"""
+🔥 {symbol}
+Signal: {side}
+Entry: {price}
+TP: {tp}
+SL: {sl}
+"""
+
+# =========================
+# START
+# =========================
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+
+    keyboard = [
+        ["ICT + SMC", "RSI Mean Reversion"],
+        ["EMA Trend", "Breakout"],
+        ["MACD Confirm", "All Combined"]
+    ]
+
+    reply_markup = ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
+
+    await update.message.reply_text(
+        "Choose Strategy:",
+        reply_markup=reply_markup
+    )
+
+# =========================
+# HANDLE USER CHOICE
+# =========================
+async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
+
+    choice = update.message.text
+
+    for pair in pairs:
+
+        df = get_data(pair)
+        price = df["close"].iloc[-1]
+        side = None
+
+        if choice == "ICT + SMC":
+            side = ict_smc(df)
+
+        elif choice == "RSI Mean Reversion":
+            side = rsi_strategy(df)
+
+        elif choice == "EMA Trend":
+            side = ema_strategy(df)
+
+        elif choice == "Breakout":
+            side = breakout_strategy(df)
+
+        elif choice == "MACD Confirm":
+            side = macd_strategy(df)
+
+        elif choice == "All Combined":
+            votes = []
+
+            for func in [ict_smc, rsi_strategy, ema_strategy, breakout_strategy, macd_strategy]:
+                try:
+                    votes.append(func(df))
+                except:
+                    pass
+
+            if votes.count("BUY") > votes.count("SELL"):
+                side = "BUY"
+            elif votes.count("SELL") > votes.count("BUY"):
+                side = "SELL"
+
+        if side:
+            await update.message.reply_text(make_signal(pair, side, price))
+
+# =========================
+# RUN BOT
+# =========================
+app = ApplicationBuilder().token(TOKEN).build()
+
+app.add_handler(CommandHandler("start", start))
+app.add_handler(MessageHandler(filters.TEXT, handle))
+
+print("BOT RUNNING...")
+app.run_polling()
+```
